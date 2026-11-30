@@ -1,4 +1,5 @@
 using GestionReservas.Domain.Entities;
+using GestionReservas.Domain.Enums;
 using GestionReservas.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -24,6 +25,15 @@ internal static class AcademicTestData
         var desde = DateTime.SpecifyKind(fecha.ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc);
         var hasta = DateTime.SpecifyKind(fecha.ToDateTime(TimeOnly.MaxValue), DateTimeKind.Utc);
 
+        var ciclo = new CicloLectivo
+        {
+            Anio = anio,
+            Nombre = $"Ciclo de prueba {anio}",
+            FechaInicio = desde,
+            FechaFin = hasta,
+            Activo = true
+        };
+
         var asignacion = new AsignacionEspacio
         {
             EspacioId = espacioId,
@@ -45,13 +55,13 @@ internal static class AcademicTestData
                         Nombre = "Materia de prueba automatizada",
                         DepartamentoId = 2
                     },
-                    CicloLectivo = new CicloLectivo
+                    CicloLectivo = ciclo,
+                    PeriodoLectivo = new PeriodoLectivo
                     {
-                        Anio = anio,
-                        Nombre = $"Ciclo de prueba {anio}",
-                        FechaInicio = desde,
-                        FechaFin = hasta,
-                        Activo = true
+                        CicloLectivo = ciclo,
+                        Tipo = TipoPeriodo.Anual,
+                        FechaInicio = fecha,
+                        FechaFin = fecha
                     }
                 }
             }

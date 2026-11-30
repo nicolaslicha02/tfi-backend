@@ -13,8 +13,12 @@ public class Cursada
     public int CicloLectivoId { get; set; }
     public CicloLectivo CicloLectivo { get; set; } = null!;
 
+    public int PeriodoLectivoId { get; set; }
+    public PeriodoLectivo PeriodoLectivo { get; set; } = null!;
+
     /// <summary>
-    /// Período lectivo (ej: "1er Cuatrimestre", "2do Cuatrimestre", "Anual").
+    /// Denominación del período (ej: "1er Cuatrimestre", "2do Cuatrimestre", "Anual").
+    /// Las fechas que rigen son las de <see cref="PeriodoLectivo"/>.
     /// </summary>
     public string Periodo { get; set; } = string.Empty;
 

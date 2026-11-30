@@ -3,6 +3,7 @@ using GestionReservas.Application.Common.Exceptions;
 using GestionReservas.Application.Common.Helpers;
 using GestionReservas.Application.Common.Interfaces;
 using GestionReservas.Application.Common.Models;
+using GestionReservas.Application.Features.Academico;
 using GestionReservas.Application.Features.Bloqueos.DTOs;
 using GestionReservas.Application.Features.Espacios;
 using GestionReservas.Application.Features.Notificaciones;
@@ -97,8 +98,7 @@ public class BloqueosService : IBloqueosService
 
             if (asignacionOficial != null)
             {
-                throw new ConflictException(
-                    $"El espacio se encuentra ocupado por la cursada oficial: {asignacionOficial.Comision.Cursada.Materia.Nombre} - Comisión {asignacionOficial.Comision.Codigo}.");
+                throw new ConflictException(OcupacionAcademica.MensajeEspacioOcupado(asignacionOficial));
             }
 
             // 5. Detectar reservas afectadas (APROBADAS o PENDIENTES que se superponen con el rango)

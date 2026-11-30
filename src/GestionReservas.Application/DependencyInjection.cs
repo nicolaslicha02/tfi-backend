@@ -18,6 +18,9 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<GestionReservas.Application.Features.Academico.ICiclosLectivosService, GestionReservas.Application.Features.Academico.Services.CiclosLectivosService>();
+        services.AddScoped<GestionReservas.Application.Features.Academico.IMateriasService, GestionReservas.Application.Features.Academico.Services.MateriasService>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IAuditoriaService, AuditoriaService>();
         services.AddScoped<ICatalogosService, CatalogosService>();

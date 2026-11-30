@@ -3,6 +3,7 @@ using GestionReservas.Application.Common.Exceptions;
 using GestionReservas.Application.Common.Helpers;
 using GestionReservas.Application.Common.Interfaces;
 using GestionReservas.Application.Common.Models;
+using GestionReservas.Application.Features.Academico;
 using GestionReservas.Application.Features.Espacios;
 using GestionReservas.Application.Features.Notificaciones;
 using GestionReservas.Application.Features.Reservas.DTOs;
@@ -383,9 +384,9 @@ public class ReservasService : IReservasService
         var relatedBlocks = await _context.Bloqueos.AsNoTracking().Where(b => spaceIds.Contains(b.EspacioId) &&
             b.FechaHoraDesde < rangeEnd && b.FechaHoraHasta > rangeStart).ToListAsync(cancellationToken);
         var relatedAssignments = await _context.AsignacionesEspacio.AsNoTracking()
-            .Include(a => a.Comision).ThenInclude(c => c.Cursada).ThenInclude(c => c.CicloLectivo)
-            .Where(a => spaceIds.Contains(a.EspacioId) && a.Comision.Cursada.CicloLectivo.Activo &&
-                a.Comision.Cursada.CicloLectivo.FechaInicio <= rangeEnd && a.Comision.Cursada.CicloLectivo.FechaFin >= rangeStart)
+            .ConDetalleAcademico()
+            .VigentesEntre(FechasFacultad.DiaLocal(rangeStart), FechasFacultad.DiaLocal(rangeEnd))
+            .Where(a => spaceIds.Contains(a.EspacioId))
             .ToListAsync(cancellationToken);
 
         var conflicts = new List<ConflictoReservaDto>();
@@ -401,20 +402,19 @@ public class ReservasService : IReservasService
             if (blocked)
                 conflicts.Add(new(reservation.Id, reservation.EspacioId, reservation.Espacio.Codigo, reservation.FechaHoraInicio, reservation.FechaHoraFin, "Bloqueo", "Se superpone con un bloqueo institucional."));
 
-            var localStart = DateTimeZoneHelper.ToFacultadLocal(reservation.FechaHoraInicio);
-            var localEnd = DateTimeZoneHelper.ToFacultadLocal(reservation.FechaHoraFin);
-            string? commissionCode = null;
-            for (var date = localStart.Date; date <= localEnd.Date && commissionCode is null; date = date.AddDays(1))
+            var assignment = relatedAssignments
+                .Where(a => a.EspacioId == reservation.EspacioId &&
+                    OcupacionAcademica.ClaseDe(a).SeSuperpone(reservation.FechaHoraInicio, reservation.FechaHoraFin))
+                .OrderByDescending(a => a.Comision.Cursada.CicloLectivo.Activo)
+                .FirstOrDefault();
+            if (assignment is not null)
             {
-                var timeStart = date == localStart.Date ? localStart.TimeOfDay : TimeSpan.Zero;
-                var timeEnd = date == localEnd.Date ? localEnd.TimeOfDay : TimeSpan.FromDays(1);
-                commissionCode = relatedAssignments.Where(a => a.EspacioId == reservation.EspacioId &&
-                        date >= a.Comision.Cursada.CicloLectivo.FechaInicio.Date && date <= a.Comision.Cursada.CicloLectivo.FechaFin.Date &&
-                        a.DiaSemana == date.DayOfWeek && a.HoraInicio < timeEnd && a.HoraFin > timeStart)
-                    .Select(a => a.Comision.Codigo).FirstOrDefault();
+                var cycle = assignment.Comision.Cursada.CicloLectivo;
+                var message = cycle.Activo
+                    ? $"Se superpone con una asignación académica de la comisión {assignment.Comision.Codigo}."
+                    : $"Se superpone con la carga del ciclo lectivo {cycle.Anio}, en preparación.";
+                conflicts.Add(new(reservation.Id, reservation.EspacioId, reservation.Espacio.Codigo, reservation.FechaHoraInicio, reservation.FechaHoraFin, "Cursada", message));
             }
-            if (commissionCode is not null)
-                conflicts.Add(new(reservation.Id, reservation.EspacioId, reservation.Espacio.Codigo, reservation.FechaHoraInicio, reservation.FechaHoraFin, "Cursada", $"Se superpone con una asignación académica de la comisión {commissionCode}."));
         }
 
         return conflicts;
@@ -844,8 +844,7 @@ public class ReservasService : IReservasService
 
         if (asignacionOficial != null)
         {
-            throw new ConflictException(
-                $"El espacio se encuentra ocupado por la cursada oficial: {asignacionOficial.Comision.Cursada.Materia.Nombre} - Comisión {asignacionOficial.Comision.Codigo}.");
+            throw new ConflictException(OcupacionAcademica.MensajeEspacioOcupado(asignacionOficial));
         }
 
         // 2. Verificar explícitamente bloqueos activos en ese rango para dar un mensaje claro de 409

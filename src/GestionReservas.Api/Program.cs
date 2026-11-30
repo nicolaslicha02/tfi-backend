@@ -19,6 +19,9 @@ builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
 
 // 2. Controladores con serialización de enums como texto (JsonStringEnumConverter)
 builder.Services.AddControllers()
+    // Los errores de formato del pedido también llevan un "detail" en español.
+    .ConfigureApiBehaviorOptions(options =>
+        options.InvalidModelStateResponseFactory = InvalidRequestResponse.Create)
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());

@@ -12,12 +12,17 @@ La solución `GestionReservas.slnx` se divide en 4 proyectos principales más el
 back-office-tfi/
 │
 ├── docs/
+│   ├── COMISIONES_ETAPA1.md                # Contrato de ciclos, materias y comisiones, y actualización de la base
+│   ├── COMISIONES_ETAPA2.md                # Contrato del historial de cursantes y actualización de la base
+│   ├── COMISIONES_ETAPA3.md                # Contrato de reubicación con vigencia y actualización de la base
 │   ├── CREDENCIALES_Y_SETUP.md             # Guía rápida de credenciales, setup y ejemplos JSON
 │   ├── DECISIONES_MODELO.md                # Decisiones de diseño e inmutabilidad de auditoría
 │   ├── ENDPOINTS.md                        # Contrato completo de los endpoints HTTP
 │   ├── ENUNCIADO.md                        # Requisitos, alcance y reglas de negocio
 │   ├── Modelado_de_datos_-_DER.pdf         # Documento DER del sistema
 │   ├── Peticiones_HTTP.pdf                 # Matriz original de endpoints
+│   ├── sql/precheck_etapa1.sql             # Control previo (solo lectura) a la migración de períodos
+│   ├── sql/precheck_etapa2.sql             # Control previo (solo lectura) a la migración de cursantes
 │   └── historial/
 │       └── REVISION_2026-11-14.md          # Informe histórico de revisión técnica (hallazgos ya resueltos)
 │
@@ -28,15 +33,21 @@ back-office-tfi/
 │   └── GestionReservas.Api/                # Controllers REST, ExceptionHandlingMiddleware (RFC 7807), CORS, Swagger
 │
 └── tests/
-    └── GestionReservas.Tests/              # Suite de 88 pruebas de integración xUnit (GestionReservasDb_Test)
-        ├── Infrastructure/                 # CustomWebApplicationFactory (PostgreSQL GestionReservasDb_Test)
+    └── GestionReservas.Tests/              # Suite de 214 pruebas de integración xUnit (GestionReservasDb_Test)
+        ├── Infrastructure/                 # CustomWebApplicationFactory (PostgreSQL GestionReservasDb_Test) y cruces forzados
         ├── AuditoriaEndpointsTests.cs      # Bitácora de auditoría e inmutabilidad
         ├── AuthEndpointsTests.cs           # Login, JWT, /api/auth/me y departamento real
         ├── BloqueosEndpointsTests.cs       # Bloqueos, reservas afectadas y levantamiento
         ├── CalendarioEndpointsTests.cs     # Calendario unificado, cursadas semanales y privacidad
+        ├── CiclosYMateriasEndpointsTests.cs # Ciclos, períodos, activación y materias
+        ├── ComisionesEndpointsTests.cs     # Carga de comisiones, permisos, concurrencia y eliminación
+        ├── OcupacionAcademicaEndpointsTests.cs # Efecto de la carga académica sobre reservas, calendario y espacios
         ├── ConsolidacionAjustesEndpointsTests.cs # Ocupación académica oficial, roles y altas
+        ├── ConcurrenciaAcademicaEndpointsTests.cs # Cruces forzados entre operaciones que comparten bloqueos
+        ├── CursantesEndpointsTests.cs      # Historial de cursantes, capacidad requerida y concurrencia
         ├── CriteriosAceptacionDefensaTests.cs    # 11 criterios de aceptación explícitos para defensa
         ├── EspaciosEndpointsTests.cs       # CRUD espacios, protección al editar, disponibilidad e incluirBajas
+        ├── ReubicacionEndpointsTests.cs    # Reubicación con vigencia, anulación y efecto de las fechas
         ├── ReservasEndpointsTests.cs       # Reservas, máquina de estados, concurrencia, IDOR y permisos
         └── UsuariosAndCatalogosEndpointsTests.cs # Usuarios, contraseñas, permisos, catálogos y CantidadEspacios
 ```
@@ -77,7 +88,7 @@ El backend lee los orígenes habilitados desde la sección `Cors:AllowedOrigins`
 dotnet ef database update --project src/GestionReservas.Infrastructure --startup-project src/GestionReservas.Api
 dotnet run --project src/GestionReservas.Api
 ```
-Al iniciar, `DatabaseSeeder` carga de forma idempotente los 4 roles, 15 permisos, 3 departamentos, 4 tipos de espacio, 8 equipamientos, 6 espacios físicos, 4 usuarios de prueba y la estructura académica 2026 (`CicloLectivo`, `Materia`, `Cursada`, `Comision`, `AsignacionEspacio`).
+Al iniciar, `DatabaseSeeder` carga de forma idempotente los 4 roles, 15 permisos, 3 departamentos, 4 tipos de espacio, 8 equipamientos, 6 espacios físicos, 4 usuarios de prueba y la estructura académica 2026 (`CicloLectivo`, `PeriodoLectivo`, `Materia`, `Cursada`, `Comision`, `AsignacionEspacio`). En una base con datos, leer antes la sección "Actualizar la base" de [COMISIONES_ETAPA1.md](docs/COMISIONES_ETAPA1.md) de [COMISIONES_ETAPA2.md](docs/COMISIONES_ETAPA2.md) y de [COMISIONES_ETAPA3.md](docs/COMISIONES_ETAPA3.md).
 
 - **Swagger UI**: `http://localhost:5051/swagger`
 - **Health Check**: `http://localhost:5051/health`
@@ -98,15 +109,15 @@ Al iniciar, `DatabaseSeeder` carga de forma idempotente los 4 roles, 15 permisos
 ## 4. Decisiones de Diseño
 
 1. **Estado `Solicitada` vs `PendienteAprobacion`**: El enumerado `EstadoReserva` conserva el valor `Solicitada` (`1`) por alineación con el dominio del enunciado, pero como el alta de reserva es síncrona dentro de la transacción de `POST /api/reservas`, nunca se persiste `Solicitada`: `ReservaStateMachine.DeterminarEstadoInicial` guarda directamente `PendienteAprobacion` (si requiere revisión) o `Aprobada` (si el solicitante administra el departamento del espacio).
-2. **Prioridad de la cursada oficial sobre bloqueos**: Una asignación académica recurrente (`AsignacionEspacio`) dentro de un `CicloLectivo` activo representa ocupación oficial fija y tiene prioridad sobre los bloqueos eventuales. Tanto `POST /api/reservas` como `POST /api/bloqueos` validan mediante `IDisponibilidadService` y rechazan con `409 Conflict` si existe solape horario con una cursada oficial.
+2. **Prioridad de la cursada oficial sobre bloqueos**: Una asignación académica recurrente (`AsignacionEspacio`) representa ocupación oficial fija en las fechas de su período, con el ciclo activo o en preparación, y tiene prioridad sobre los bloqueos eventuales. Tanto `POST /api/reservas` como `POST /api/bloqueos` validan mediante `IDisponibilidadService` y rechazan con `409 Conflict` si existe solape horario con una cursada oficial.
 3. **Tres niveles de protección contra doble reserva**:
    - **Bloqueo consultivo transaccional (`pg_advisory_xact_lock`)**: serializa por `espacioId` las operaciones críticas de `CreateReservaAsync`, `UpdateReservaAsync`, `CambiarEstadoReservaAsync` (aprobación), `CrearBloqueoAsync`, `ActualizarEspacioAsync` y `EliminarEspacioAsync`.
    - **Concurrencia optimista (`xmin`)**: mapeada como `RowVersion` en `Reserva`; las modificaciones simultáneas lanzan `DbUpdateConcurrencyException` convertida en `409 Conflict`.
    - **Restricción física en PostgreSQL (`EXCLUDE USING gist`)**: impide a nivel de motor que coexistan dos filas `Aprobada` para el mismo `EspacioId` con rangos `tstzrange(FechaHoraInicio, FechaHoraFin, '[)')` superpuestos.
 4. **Evaluación de permisos y alcance departamental**: Los controllers exigen permisos atómicos mediante políticas dinámicas (`[Authorize(Policy = "...")]` sobre los 15 códigos de `PermisosDefinidos`), mientras que los servicios de aplicación aplican las reglas de propiedad (dueño de la reserva/notificación) y alcance departamental (`IEspacioAuthorizationService` verificando `usuario.DepartamentoId`).
 5. **Límites de diseño y alcance funcional**:
-   - **Gestión académica como datos maestros**: La estructura académica (`CicloLectivo`, `Materia`, `Cursada`, `Comision`, `AsignacionEspacio`) se encuentra completamente modelada, migrada y sembrada en base de datos para alimentar la detección de solapes en disponibilidad (`IDisponibilidadService`) y la proyección recurrente en el calendario (`/api/calendario`). No expone endpoints CRUD de administración directa por API para Secretaría Académica en esta versión.
-   - **Historial de matrícula**: La entidad `HistorialMatricula` y su tabla en PostgreSQL están definidas en el modelo de dominio para el seguimiento histórico de inscripciones por comisión, sin endpoints HTTP expuestos.
+   - **Gestión académica**: El Administrador gestiona ciclos, períodos y materias; Administrador, Secretaría Académica y Responsable (en su departamento) gestionan comisiones. Corregir una asignación reescribe todo su tramo; para cambiar de aula desde una fecha, Administrador y Secretaría Académica usan la reubicación, que conserva lo anterior.
+   - **Historial de cursantes**: `HistorialMatricula` registra cuántos alumnos siguen cursando cada comisión a una fecha. Solo admite altas (`/api/comisiones/{id}/cursantes`). La capacidad requerida de una comisión son los cursantes actuales o, sin historial, los inscriptos.
    - **Responsabilidad sobre espacios**: La autorización de administración se resuelve a nivel departamental (`Usuario.DepartamentoId` alineado al departamento del espacio), no mediante asignación nominal de un usuario por espacio individual.
 
 ---
@@ -146,15 +157,30 @@ Ejemplo de confirmación (IDs y versiones copiados de `reservasAfectadas`):
 
 ## 6. Ejecución de las Pruebas Automatizadas (xUnit)
 
-La suite de pruebas (`tests/GestionReservas.Tests`) cuenta con **102 tests de integración** que se ejecutan contra una base de datos PostgreSQL aislada (`GestionReservasDb_Test`), verificando automáticamente que nunca se apunte a la base de desarrollo:
+La suite de pruebas (`tests/GestionReservas.Tests`) cuenta con **214 tests de integración** que se ejecutan contra una base de datos PostgreSQL aislada (`GestionReservasDb_Test`). Se ejecutan sobre el proyecto de pruebas, porque no todas las versiones del SDK de .NET 8 abren archivos `.slnx`:
 
 ```powershell
-# Ejecutar toda la suite (102 tests)
-dotnet test
+# Ejecutar toda la suite (214 tests)
+dotnet test tests/GestionReservas.Tests
 
 # Ejecutar únicamente los 11 criterios de aceptación de la defensa (Sección 13 del enunciado)
-dotnet test --filter "FullyQualifiedName~CriteriosAceptacionDefensaTests"
+dotnet test tests/GestionReservas.Tests --filter "FullyQualifiedName~CriteriosAceptacionDefensaTests"
 ```
+
+Por defecto se usa `localhost:5432` con usuario y contraseña `postgres`. Si el PostgreSQL local es distinto, se puede indicar otra conexión; la base debe terminar en `_Test`:
+
+```powershell
+$env:GESTIONRESERVAS_TEST_CONNECTION = "Host=localhost;Port=5432;Database=GestionReservasDb_Test;Username=postgres;Password=<contraseña>"
+```
+
+### Pruebas de concurrencia
+Lanzar dos pedidos a la vez no alcanza para probar un bloqueo: casi nunca se cruzan y la prueba pasa aunque el bloqueo falte. Para eso está `CruzarAsync` (en `AcademicoTestBase`):
+
+1. detiene la primera operación justo antes de confirmar (`PausaAntesDeConfirmar`, un interceptor que solo existe en las pruebas);
+2. lanza la segunda y exige que PostgreSQL la muestre esperando a la primera (`pg_blocking_pids`);
+3. libera la primera y se verifica que el resultado equivalga a ejecutarlas una detrás de la otra.
+
+Al agregar un bloqueo, conviene quitarlo temporalmente y comprobar que la prueba nueva falla. Las pruebas que solo usan `Task.WhenAll` se conservan como control de que la carga simultánea no produce errores `500` ni datos duplicados, pero no garantizan detectar un bloqueo faltante.
 
 ---
 

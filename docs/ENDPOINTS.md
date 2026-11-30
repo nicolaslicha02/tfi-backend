@@ -48,11 +48,11 @@ Especificación completa de todos los endpoints implementados en el backend del 
 | Método | Ruta | Permiso / Política | Parámetros / Body | Respuestas | Descripción |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/espacios` | `espacios.ver` | Query: `page`, `pageSize`, `search`, `tipoEspacioId`, `edificio`, `piso`, `sector`, `capacidadMinima`, `departamentoId`, `estado`, `equipamientoIds`, `incluirBajas` (solo con permiso de alta/edición/baja) | `200`, `400`, `401`, `403` | Listado paginado de espacios físicos con filtros opcionales. |
-| `GET` | `/api/espacios/disponibles` | `espacios.ver` | Query: `fecha` (obligatorio), `horaInicio` (obligatorio), `horaFin` (obligatorio), `capacidadMinima`, `tipoEspacioId`, `edificio`, `sector`, `departamentoId`, `equipamientoIds` | `200`, `400`, `401`, `403` | Busca espacios disponibles en fecha y horario evaluando reservas aprobadas, bloqueos y cursadas (`AsignacionEspacio`). |
+| `GET` | `/api/espacios/disponibles` | `espacios.ver` | Query: `fecha` (obligatorio), `horaInicio` (obligatorio), `horaFin` (obligatorio), `capacidadMinima`, `tipoEspacioId`, `edificio`, `sector`, `departamentoId`, `equipamientoIds` | `200`, `400`, `401`, `403` | Busca espacios disponibles en fecha y horario evaluando reservas aprobadas, bloqueos y asignaciones académicas (también de ciclos en preparación) en las fechas en que rigen (período y vigencia). |
 | `GET` | `/api/espacios/{id}` | `espacios.ver` | Ruta: `id` (`int`) | `200`, `401`, `403`, `404` | Detalle completo de un espacio físico y su dotación de equipamiento (`404` si está dado de baja). |
 | `POST` | `/api/espacios` | `espacios.crear` | Body: `{ codigo, nombre, tipoEspacioId, edificio, piso, sector, capacidadMaxima, departamentoId, estado, equipamientos }` | `201`, `400`, `401`, `403`, `404`, `409` | Crea un nuevo espacio físico (Responsable solo en su departamento; Admin/Secretaría en cualquiera). |
-| `PUT` | `/api/espacios/{id}` | `espacios.editar` | Ruta: `id`; Body: `{ codigo, nombre, tipoEspacioId, edificio, piso, sector, capacidadMaxima, departamentoId, estado, equipamientos }` | `200`, `400`, `401`, `403`, `404`, `409` | Modifica integralmente un espacio físico. Devuelve `409 Conflict` si hay reservas futuras activas incompatibles (pasar a `FueraDeServicio`, reducir capacidad por debajo de `asistentesEstimados` o quitar/reducir equipamiento requerido); el frontend debe mostrar el mensaje `detail`. |
-| `DELETE` | `/api/espacios/{id}` | `espacios.eliminar` | Ruta: `id` (`int`) | `204`, `401`, `403`, `404`, `409` | Baja lógica (`FechaBaja`). Rechaza con `409 Conflict` si posee reservas futuras pendientes o aprobadas. |
+| `PUT` | `/api/espacios/{id}` | `espacios.editar` | Ruta: `id`; Body: `{ codigo, nombre, tipoEspacioId, edificio, piso, sector, capacidadMaxima, departamentoId, estado, equipamientos }` | `200`, `400`, `401`, `403`, `404`, `409` | Modifica integralmente un espacio físico. Devuelve `409 Conflict` si hay reservas futuras activas incompatibles (pasar a `FueraDeServicio`, reducir capacidad por debajo de `asistentesEstimados` o quitar/reducir equipamiento requerido); el frontend debe mostrar el mensaje `detail`. También da `409` si hay comisiones con clases en curso o futuras y se pasa a `FueraDeServicio` o se reduce la capacidad por debajo de lo que requieren (cursantes actuales o, sin historial, inscriptos). |
+| `DELETE` | `/api/espacios/{id}` | `espacios.eliminar` | Ruta: `id` (`int`) | `204`, `401`, `403`, `404`, `409` | Baja lógica (`FechaBaja`). Rechaza con `409 Conflict` si posee reservas futuras pendientes o aprobadas, o comisiones con clases en curso o futuras. |
 
 ---
 
@@ -103,11 +103,32 @@ Especificación completa de todos los endpoints implementados en el backend del 
 
 | Método | Ruta | Permiso / Política | Parámetros / Body | Respuestas | Descripción |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/calendario` | Autenticado (`[Authorize]`) | Query: `desde` (obligatorio), `hasta` (obligatorio, máx. 31 días), `espacioId`, `edificio`, `sector`, `tipoEspacioId`, `departamentoId` | `200`, `400`, `401` | Devuelve eventos unificados (`Reserva`, `Bloqueo`, `Cursada`) ordenados por `inicio` aplicando privacidad según rol. |
+| `GET` | `/api/calendario` | Autenticado (`[Authorize]`) | Query: `desde` (obligatorio), `hasta` (obligatorio, máx. 31 días), `espacioId`, `edificio`, `sector`, `tipoEspacioId`, `departamentoId` | `200`, `400`, `401` | Devuelve eventos unificados (`Reserva`, `Bloqueo`, `Cursada`) ordenados por `inicio` aplicando privacidad según rol. Las cursadas son las de ciclos activos, en las fechas en que rige cada asignación (período y vigencia). |
 
 ---
 
-## 10. Monitoreo y Documentación
+## 10. Módulo Académico (`/api/ciclos-lectivos`, `/api/materias`, `/api/comisiones`)
+
+Cuerpos, respuestas, reglas y ejemplos: [COMISIONES_ETAPA1.md](COMISIONES_ETAPA1.md), [COMISIONES_ETAPA2.md](COMISIONES_ETAPA2.md) y [COMISIONES_ETAPA3.md](COMISIONES_ETAPA3.md). El rol y el departamento se validan en el servicio.
+
+| Método | Ruta | Roles | Respuestas |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/ciclos-lectivos`, `/api/ciclos-lectivos/{id}` | Administrador, SecretariaAcademica, ResponsableEspacio | `200`, `401`, `403`, `404` |
+| `POST`, `PUT` | `/api/ciclos-lectivos`, `/api/ciclos-lectivos/{id}` | Administrador | `201`/`200`, `400`, `401`, `403`, `404`, `409` |
+| `POST` | `/api/ciclos-lectivos/{id}/activar`, `/desactivar` | Administrador | `200`, `401`, `403`, `404`, `409` |
+| `GET` | `/api/materias?departamentoId=` | Administrador, SecretariaAcademica, ResponsableEspacio | `200`, `400`, `401`, `403` |
+| `POST`, `PUT` | `/api/materias`, `/api/materias/{id}` | Administrador | `201`/`200`, `400`, `401`, `403`, `404`, `409` |
+| `GET` | `/api/comisiones?departamentoId=` | Administrador, SecretariaAcademica, ResponsableEspacio (su depto.) + `espacios.ver` | `200`, `400`, `401`, `403` |
+| `POST`, `PUT`, `DELETE` | `/api/comisiones`, `/api/comisiones/{id}` | Los anteriores + `espacios.editar` | `201`/`200`/`204`, `400`, `401`, `403`, `404`, `409` |
+| `GET` | `/api/comisiones/{id}/historial-asignaciones` | Administrador, SecretariaAcademica | `200`, `401`, `403`, `404` |
+| `GET` | `/api/comisiones/{id}/cursantes` | Como el listado de comisiones (`cargadoPor` solo para Administrador y SecretariaAcademica) | `200`, `401`, `403`, `404` |
+| `POST` | `/api/comisiones/{id}/cursantes` | Como las escrituras de comisiones | `201`, `400`, `401`, `403`, `404`, `409` |
+| `POST`, `PUT`, `DELETE` | `/api/comisiones/{id}/asignaciones[/{asignacionId}]` | Como las escrituras de comisiones. `PUT` es una corrección; `DELETE` de una reubicación no iniciada la anula | `201`/`200`/`204`, `400`, `401`, `403`, `404`, `409` |
+| `POST` | `/api/comisiones/{id}/asignaciones/{asignacionId}/reubicaciones` | Administrador, SecretariaAcademica + `espacios.editar` | `201`, `400`, `401`, `403`, `404`, `409` |
+
+---
+
+## 11. Monitoreo y Documentación
 
 | Método | Ruta | Permiso / Política | Parámetros / Body | Respuestas | Descripción |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -116,7 +137,7 @@ Especificación completa de todos los endpoints implementados en el backend del 
 
 ---
 
-## 11. Errores Comunes y Formato `ProblemDetails` (RFC 7807)
+## 12. Errores Comunes y Formato `ProblemDetails` (RFC 7807)
 
 Todas las respuestas de error devuelven `Content-Type: application/problem+json` generado por `ExceptionHandlingMiddleware` con la estructura estándar:
 
@@ -125,7 +146,7 @@ Todas las respuestas de error devuelven `Content-Type: application/problem+json`
   "type": "https://httpstatuses.com/400",
   "title": "Error de validación",
   "status": 400,
-  "detail": "Se produjeron uno o más errores de validación.",
+  "detail": "La cantidad de asistentes estimados (50) supera la capacidad máxima del espacio 'LAB-SIS-01' (32 personas).",
   "instance": "/api/reservas",
   "errors": {
     "AsistentesEstimados": [

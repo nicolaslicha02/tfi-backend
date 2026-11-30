@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace GestionReservas.Tests.Infrastructure;
 
@@ -14,10 +15,34 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
     private static readonly object _dbLock = new();
     private static bool _dbInitialized = false;
 
+    /// <summary>
+    /// Cadena de conexión de pruebas. Se puede reemplazar con la variable de entorno
+    /// GESTIONRESERVAS_TEST_CONNECTION cuando el PostgreSQL local usa otra contraseña o puerto.
+    /// </summary>
+    internal static string TestConnectionString { get; } = ResolverCadenaDePruebas();
+
+    private static string ResolverCadenaDePruebas()
+    {
+        var cadena = Environment.GetEnvironmentVariable("GESTIONRESERVAS_TEST_CONNECTION");
+        if (string.IsNullOrWhiteSpace(cadena))
+        {
+            return "Host=localhost;Port=5432;Database=GestionReservasDb_Test;Username=postgres;Password=postgres";
+        }
+
+        // Salvaguarda: la suite escribe y borra datos, nunca debe apuntar a una base de desarrollo.
+        var base_ = new NpgsqlConnectionStringBuilder(cadena).Database;
+        if (base_ is null || !base_.EndsWith("_Test", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("La base indicada en GESTIONRESERVAS_TEST_CONNECTION debe terminar en '_Test'.");
+        }
+
+        return cadena;
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
-        builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=localhost;Port=5432;Database=GestionReservasDb_Test;Username=postgres;Password=postgres");
+        builder.UseSetting("ConnectionStrings:DefaultConnection", TestConnectionString);
         builder.UseSetting("Jwt:Key", "ClaveSuperSecretaExtremadamenteLargaParaJwtGestionDeEspacios2026!#");
         builder.UseSetting("Jwt:Issuer", "GestionReservasApi");
         builder.UseSetting("Jwt:Audience", "GestionReservasClient");
@@ -27,7 +52,7 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
         {
             var testConfig = new Dictionary<string, string?>
             {
-                { "ConnectionStrings:DefaultConnection", "Host=localhost;Port=5432;Database=GestionReservasDb_Test;Username=postgres;Password=postgres" },
+                { "ConnectionStrings:DefaultConnection", TestConnectionString },
                 { "Jwt:Key", "ClaveSuperSecretaExtremadamenteLargaParaJwtGestionDeEspacios2026!#" },
                 { "Jwt:Issuer", "GestionReservasApi" },
                 { "Jwt:Audience", "GestionReservasClient" },
@@ -52,14 +77,14 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
                 services.Remove(descriptor);
             }
 
-            const string testConnectionString = "Host=localhost;Port=5432;Database=GestionReservasDb_Test;Username=postgres;Password=postgres";
-
-            services.AddDbContext<ApplicationDbContext>(options =>
+            services.AddSingleton<PausaAntesDeConfirmar>();
+            services.AddDbContext<ApplicationDbContext>((provider, options) =>
             {
-                options.UseNpgsql(testConnectionString, npgsqlOptions =>
+                options.UseNpgsql(TestConnectionString, npgsqlOptions =>
                 {
                     npgsqlOptions.MigrationsAssembly(typeof(ApplicationDbContext).Assembly.FullName);
                 });
+                options.AddInterceptors(provider.GetRequiredService<PausaAntesDeConfirmar>());
             });
 
             // Asegurar que la base de datos de test esté migrada y sembrada exactamente una vez

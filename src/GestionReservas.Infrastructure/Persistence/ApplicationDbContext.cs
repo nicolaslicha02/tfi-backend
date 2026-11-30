@@ -35,6 +35,31 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
     public DbSet<Comision> Comisiones => Set<Comision>();
     public DbSet<AsignacionEspacio> AsignacionesEspacio => Set<AsignacionEspacio>();
     public DbSet<HistorialMatricula> HistorialesMatricula => Set<HistorialMatricula>();
+    public DbSet<PeriodoLectivo> PeriodosLectivos => Set<PeriodoLectivo>();
+
+    public async Task BloquearFilaAsync(FilaAcademica fila, int id, bool compartido = false, CancellationToken cancellationToken = default)
+    {
+        // El nombre de la tabla sale de un conjunto cerrado; el id viaja como parámetro.
+        var tabla = fila switch
+        {
+            FilaAcademica.CicloLectivo => "CiclosLectivos",
+            FilaAcademica.Materia => "Materias",
+            FilaAcademica.Cursada => "Cursadas",
+            FilaAcademica.Comision => "Comisiones",
+            _ => throw new ArgumentOutOfRangeException(nameof(fila), fila, null)
+        };
+        var sql = "SELECT 1 FROM \"" + tabla + "\" WHERE \"Id\" = {0} " + (compartido ? "FOR SHARE" : "FOR UPDATE");
+        await Database.ExecuteSqlRawAsync(sql, new object[] { id }, cancellationToken);
+    }
+
+    public async Task AsegurarCursadaAsync(int materiaId, int cicloLectivoId, int periodoLectivoId, string periodo, CancellationToken cancellationToken = default)
+    {
+        await Database.ExecuteSqlInterpolatedAsync(
+            $@"INSERT INTO ""Cursadas"" (""MateriaId"", ""CicloLectivoId"", ""PeriodoLectivoId"", ""Periodo"")
+               VALUES ({materiaId}, {cicloLectivoId}, {periodoLectivoId}, {periodo})
+               ON CONFLICT (""MateriaId"", ""PeriodoLectivoId"") DO NOTHING",
+            cancellationToken);
+    }
 
     public async Task AcquireAdvisoryXactLockAsync(long key, CancellationToken cancellationToken = default)
     {

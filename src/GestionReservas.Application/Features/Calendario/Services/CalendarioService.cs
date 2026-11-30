@@ -2,6 +2,7 @@ using FluentValidation;
 using GestionReservas.Application.Common.Exceptions;
 using GestionReservas.Application.Common.Helpers;
 using GestionReservas.Application.Common.Interfaces;
+using GestionReservas.Application.Features.Academico;
 using GestionReservas.Application.Features.Calendario.DTOs;
 using GestionReservas.Application.Features.Espacios;
 using GestionReservas.Domain.Entities;
@@ -123,12 +124,9 @@ public class CalendarioService : ICalendarioService
             })
             .ToListAsync(cancellationToken);
 
-        // 3. Consultar en SQL AsignacionesEspacio (Cursadas oficiales) para los días de semana del rango y ciclo lectivo activo
+        // 3. Consultar en SQL las cursadas publicadas: ciclo activo y período que toque el rango
         var localDesde = DateTimeZoneHelper.ToFacultadLocal(desdeUtc);
         var localHasta = DateTimeZoneHelper.ToFacultadLocal(hastaUtc);
-        var minFechaCicloUtc = DateTime.SpecifyKind(localDesde.Date, DateTimeKind.Utc);
-        var maxFechaCicloUtc = DateTime.SpecifyKind(localHasta.Date, DateTimeKind.Utc);
-
         var diasSemanaEnRango = new HashSet<DayOfWeek>();
         for (var d = localDesde.Date; d <= localHasta.Date; d = d.AddDays(1))
         {
@@ -137,9 +135,8 @@ public class CalendarioService : ICalendarioService
 
         var queryAsignaciones = _context.AsignacionesEspacio
             .AsNoTracking()
+            .VigentesEntre(DateOnly.FromDateTime(localDesde), DateOnly.FromDateTime(localHasta))
             .Where(a => a.Comision.Cursada.CicloLectivo.Activo &&
-                        a.Comision.Cursada.CicloLectivo.FechaInicio <= maxFechaCicloUtc &&
-                        a.Comision.Cursada.CicloLectivo.FechaFin >= minFechaCicloUtc &&
                         diasSemanaEnRango.Contains(a.DiaSemana) &&
                         espaciosFiltradosIds.Contains(a.EspacioId));
 
@@ -164,8 +161,10 @@ public class CalendarioService : ICalendarioService
                 a.HoraFin,
                 MateriaNombre = a.Comision.Cursada.Materia.Nombre,
                 ComisionCodigo = a.Comision.Codigo,
-                CicloFechaInicio = a.Comision.Cursada.CicloLectivo.FechaInicio,
-                CicloFechaFin = a.Comision.Cursada.CicloLectivo.FechaFin
+                PeriodoDesde = a.Comision.Cursada.PeriodoLectivo.FechaInicio,
+                PeriodoHasta = a.Comision.Cursada.PeriodoLectivo.FechaFin,
+                a.VigenteDesde,
+                a.VigenteHasta
             })
             .ToListAsync(cancellationToken);
 
@@ -236,7 +235,7 @@ public class CalendarioService : ICalendarioService
             });
         }
 
-        // 7. Proyectar las Cursadas oficiales en cada fecha del rango según DiaSemana y vigencia del CicloLectivo
+        // 7. Proyectar las Cursadas oficiales en cada fecha del rango según DiaSemana, período y vigencia
         for (var date = localDesde.Date; date <= localHasta.Date; date = date.AddDays(1))
         {
             var fechaLocal = DateOnly.FromDateTime(date);
@@ -248,13 +247,16 @@ public class CalendarioService : ICalendarioService
                     continue;
                 }
 
-                if (date < a.CicloFechaInicio.Date || date > a.CicloFechaFin.Date)
+                var (vigenteDesde, vigenteHasta) = AsignacionEspacio.VigenciaEfectiva(
+                    a.PeriodoDesde, a.PeriodoHasta, a.VigenteDesde, a.VigenteHasta);
+                var clase = new ClaseSemanal(vigenteDesde, vigenteHasta, a.DiaSemana, a.HoraInicio, a.HoraFin);
+                if (!clase.TieneClaseEl(fechaLocal))
                 {
                     continue;
                 }
 
-                var inicioCursoUtc = DateTimeZoneHelper.ToUtc(fechaLocal, TimeOnly.FromTimeSpan(a.HoraInicio));
-                var finCursoUtc = DateTimeZoneHelper.ToUtc(fechaLocal, TimeOnly.FromTimeSpan(a.HoraFin));
+                // IntervaloUtc admite filas antiguas que terminan a las 24:00, que TimeOnly no puede representar.
+                var (inicioCursoUtc, finCursoUtc) = clase.IntervaloUtc(fechaLocal);
 
                 if (inicioCursoUtc < hastaUtc && finCursoUtc > desdeUtc)
                 {

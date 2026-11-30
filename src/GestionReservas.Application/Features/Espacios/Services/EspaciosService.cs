@@ -3,6 +3,7 @@ using GestionReservas.Application.Common.Exceptions;
 using GestionReservas.Application.Common.Helpers;
 using GestionReservas.Application.Common.Interfaces;
 using GestionReservas.Application.Common.Models;
+using GestionReservas.Application.Features.Academico;
 using GestionReservas.Application.Features.Espacios.DTOs;
 using GestionReservas.Domain.Constants;
 using GestionReservas.Domain.Entities;
@@ -25,6 +26,7 @@ public class EspaciosService : IEspaciosService
     private readonly IValidator<ActualizarEspacioRequestDto> _actualizarValidator;
     private readonly IValidator<EspaciosQueryParameters> _queryValidator;
     private readonly IValidator<DisponibilidadEspacioQueryParameters> _dispValidator;
+    private readonly TimeProvider _reloj;
 
     public EspaciosService(
         IApplicationDbContext context,
@@ -34,7 +36,8 @@ public class EspaciosService : IEspaciosService
         IValidator<CrearEspacioRequestDto> crearValidator,
         IValidator<ActualizarEspacioRequestDto> actualizarValidator,
         IValidator<EspaciosQueryParameters> queryValidator,
-        IValidator<DisponibilidadEspacioQueryParameters> dispValidator)
+        IValidator<DisponibilidadEspacioQueryParameters> dispValidator,
+        TimeProvider reloj)
     {
         _context = context;
         _currentUserService = currentUserService;
@@ -44,6 +47,7 @@ public class EspaciosService : IEspaciosService
         _actualizarValidator = actualizarValidator;
         _queryValidator = queryValidator;
         _dispValidator = dispValidator;
+        _reloj = reloj;
     }
 
     public async Task<PagedResultDto<EspacioListadoDto>> GetEspaciosAsync(EspaciosQueryParameters parameters, CancellationToken cancellationToken = default)
@@ -408,6 +412,9 @@ public class EspaciosService : IEspaciosService
                 }
             }
 
+            // 5.1 Proteger las comisiones con clases en curso o futuras
+            await ValidarCambioCompatibleConComisionesAsync(espacio, request, cancellationToken);
+
             // 6. Reemplazar equipamientos y aplicar cambios en campos principales
             _context.EspaciosEquipamiento.RemoveRange(espacio.Equipamientos);
             espacio.Equipamientos.Clear();
@@ -470,6 +477,10 @@ public class EspaciosService : IEspaciosService
 
     public async Task EliminarEspacioAsync(int id, CancellationToken cancellationToken = default)
     {
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+        await _context.AcquireAdvisoryXactLockAsync(id, cancellationToken);
+
+        // Se lee después del bloqueo para no decidir con un estado anterior a otra operación.
         var espacio = await _context.Espacios
             .FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
 
@@ -480,9 +491,6 @@ public class EspaciosService : IEspaciosService
 
         // 1. Autorización sobre el espacio
         await _authService.ValidarPuedeAdministrarEspacioAsync(espacio, cancellationToken);
-
-        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
-        await _context.AcquireAdvisoryXactLockAsync(espacio.Id, cancellationToken);
 
         // 2. Regla: no permitir baja si tiene reservas futuras APROBADAS o PENDIENTES
         var nowUtc = DateTime.UtcNow;
@@ -498,6 +506,14 @@ public class EspaciosService : IEspaciosService
         {
             throw new ConflictException(
                 $"No es posible dar de baja el espacio porque cuenta con {reservasFuturas} reserva(s) futuras pendientes o aprobadas que deben ser resueltas o canceladas previamente.");
+        }
+
+        // 2.1 Tampoco si tiene comisiones con clases en curso o futuras
+        var comisiones = await OcupacionAcademica.ConClasesPendientesAsync(_context, id, _reloj.AhoraUtc(), cancellationToken);
+        if (comisiones.Count > 0)
+        {
+            throw new ConflictException(
+                $"No es posible dar de baja el espacio porque tiene comisiones con clases en curso o futuras: {NombrarComisiones(comisiones)}. Primero hay que reubicarlas o quitar sus asignaciones.");
         }
 
         // 3. Baja lógica
@@ -611,6 +627,41 @@ public class EspaciosService : IEspaciosService
 
         return items;
     }
+
+    private async Task ValidarCambioCompatibleConComisionesAsync(
+        Espacio actual, ActualizarEspacioRequestDto request, CancellationToken cancellationToken)
+    {
+        // Solo se controla lo que empeora: editar otros datos de un aula ya excedida sigue permitido.
+        var saleDeServicio = request.Estado == EstadoEspacio.FueraDeServicio && actual.Estado != EstadoEspacio.FueraDeServicio;
+        var reduceCapacidad = request.CapacidadMaxima < actual.CapacidadMaxima;
+        if (!saleDeServicio && !reduceCapacidad)
+        {
+            return;
+        }
+
+        var asignaciones = await OcupacionAcademica.ConClasesPendientesAsync(_context, actual.Id, _reloj.AhoraUtc(), cancellationToken);
+        if (saleDeServicio && asignaciones.Count > 0)
+        {
+            throw new ConflictException(
+                $"No se puede pasar el espacio a Fuera de Servicio porque tiene comisiones con clases en curso o futuras: {NombrarComisiones(asignaciones)}.");
+        }
+
+        var hoy = _reloj.Hoy();
+        int Requerida(AsignacionEspacio a) => CursantesDeComision.CapacidadRequerida(a.Comision, hoy);
+        var excedidas = asignaciones.Where(a => Requerida(a) > request.CapacidadMaxima).ToList();
+        if (reduceCapacidad && excedidas.Count > 0)
+        {
+            var requerida = excedidas.Max(Requerida);
+            throw new ConflictException(
+                $"No se puede reducir la capacidad máxima del espacio a {request.CapacidadMaxima} porque hay comisiones asignadas que requieren {requerida} lugares: {NombrarComisiones(excedidas)}.");
+        }
+    }
+
+    private static string NombrarComisiones(IEnumerable<AsignacionEspacio> asignaciones) => string.Join(", ", asignaciones
+        .Select(a => $"{a.Comision.Codigo} ({a.Comision.Cursada.CicloLectivo.Anio})")
+        .Distinct()
+        .OrderBy(x => x)
+        .Take(5));
 
     private static EspacioDetalleDto MapToDetalleDto(Espacio espacio)
     {

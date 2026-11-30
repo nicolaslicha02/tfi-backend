@@ -30,7 +30,31 @@ public class CicloLectivoConfiguration : IEntityTypeConfiguration<CicloLectivo>
 
         builder.Property(c => c.Activo)
             .IsRequired()
-            .HasDefaultValue(true);
+            .HasDefaultValue(true)
+            // Sin el sentinel, EF interpretaría false como "sin valor" y la base guardaría true.
+            .HasSentinel(true);
+    }
+}
+
+public class PeriodoLectivoConfiguration : IEntityTypeConfiguration<PeriodoLectivo>
+{
+    public void Configure(EntityTypeBuilder<PeriodoLectivo> builder)
+    {
+        builder.ToTable("PeriodosLectivos", t =>
+            t.HasCheckConstraint("CK_PeriodoLectivo_FechasOrdenadas", "\"FechaFin\" >= \"FechaInicio\""));
+
+        builder.HasKey(p => p.Id);
+
+        builder.Property(p => p.Tipo).IsRequired();
+        builder.Property(p => p.FechaInicio).IsRequired();
+        builder.Property(p => p.FechaFin).IsRequired();
+
+        builder.HasIndex(p => new { p.CicloLectivoId, p.Tipo }).IsUnique();
+
+        builder.HasOne(p => p.CicloLectivo)
+            .WithMany(c => c.Periodos)
+            .HasForeignKey(p => p.CicloLectivoId)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }
 
@@ -81,6 +105,15 @@ public class CursadaConfiguration : IEntityTypeConfiguration<Cursada>
             .WithMany(cl => cl.Cursadas)
             .HasForeignKey(c => c.CicloLectivoId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        // La clave compuesta impide que el período pertenezca a un ciclo distinto del de la cursada.
+        builder.HasOne(c => c.PeriodoLectivo)
+            .WithMany(p => p.Cursadas)
+            .HasForeignKey(c => new { c.PeriodoLectivoId, c.CicloLectivoId })
+            .HasPrincipalKey(p => new { p.Id, p.CicloLectivoId })
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(c => new { c.MateriaId, c.PeriodoLectivoId }).IsUnique();
     }
 }
 
@@ -88,7 +121,10 @@ public class ComisionConfiguration : IEntityTypeConfiguration<Comision>
 {
     public void Configure(EntityTypeBuilder<Comision> builder)
     {
-        builder.ToTable("Comisiones");
+        // La unicidad del código dentro de la cursada, sin distinguir mayúsculas ni espacios laterales,
+        // usa un índice funcional que se crea por SQL en la migración AddPeriodosLectivos.
+        builder.ToTable("Comisiones", t =>
+            t.HasCheckConstraint("CK_Comision_InscriptosNoNegativos", "\"CantidadInscriptos\" >= 0"));
 
         builder.HasKey(c => c.Id);
 
@@ -119,9 +155,19 @@ public class AsignacionEspacioConfiguration : IEntityTypeConfiguration<Asignacio
 {
     public void Configure(EntityTypeBuilder<AsignacionEspacio> builder)
     {
-        builder.ToTable("AsignacionesEspacio");
+        builder.ToTable("AsignacionesEspacio", t => t.HasCheckConstraint(
+            "CK_AsignacionEspacio_VigenciaOrdenada",
+            "\"VigenteDesde\" IS NULL OR \"VigenteHasta\" IS NULL OR \"VigenteHasta\" >= \"VigenteDesde\""));
 
         builder.HasKey(a => a.Id);
+
+        builder.HasOne<AsignacionEspacio>()
+            .WithMany()
+            .HasForeignKey(a => a.ReemplazaAsignacionId)
+            .OnDelete(DeleteBehavior.SetNull);
+
+        // Cada asignación puede ser reemplazada por una sola: la cadena de reubicaciones no se bifurca.
+        builder.HasIndex(a => a.ReemplazaAsignacionId).IsUnique();
 
         builder.Property(a => a.DiaSemana)
             .IsRequired();
@@ -151,22 +197,30 @@ public class HistorialMatriculaConfiguration : IEntityTypeConfiguration<Historia
 {
     public void Configure(EntityTypeBuilder<HistorialMatricula> builder)
     {
-        builder.ToTable("HistorialesMatricula");
+        builder.ToTable("HistorialesMatricula", t =>
+            t.HasCheckConstraint("CK_HistorialMatricula_CursantesNoNegativos", "\"CantidadCursantes\" >= 0"));
 
         builder.HasKey(h => h.Id);
 
-        builder.Property(h => h.FechaRegistro)
+        builder.Property(h => h.FechaDato)
             .IsRequired();
 
-        builder.Property(h => h.CantidadAlumnosPresentes)
+        builder.Property(h => h.CantidadCursantes)
+            .IsRequired();
+
+        builder.Property(h => h.FechaCarga)
             .IsRequired();
 
         builder.Property(h => h.Observaciones)
             .HasMaxLength(300);
 
+        // Sin cascada: la base impide borrar una comisión que tiene cursantes cargados.
         builder.HasOne(h => h.Comision)
             .WithMany(c => c.HistorialMatriculas)
             .HasForeignKey(h => h.ComisionId)
-            .OnDelete(DeleteBehavior.Cascade);
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Acompaña la búsqueda del registro actual: fecha del dato y orden de carga.
+        builder.HasIndex(h => new { h.ComisionId, h.FechaDato, h.Id });
     }
 }

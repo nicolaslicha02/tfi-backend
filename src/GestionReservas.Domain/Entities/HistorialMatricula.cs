@@ -1,8 +1,9 @@
 namespace GestionReservas.Domain.Entities;
 
 /// <summary>
-/// Registra las mediciones temporales de cantidad de alumnos presentes en una comisión
-/// para analizar desgranamiento y optimización de espacios físicos.
+/// Registro de cuántos alumnos siguen cursando una comisión a una fecha, para analizar el desgranamiento
+/// y optimizar el uso de los espacios. No es la asistencia a una clase. Los registros no se modifican ni se borran;
+/// los inscriptos iniciales se guardan aparte, en <see cref="Comision.CantidadInscriptos"/>.
 /// </summary>
 public class HistorialMatricula
 {
@@ -11,18 +12,14 @@ public class HistorialMatricula
     public int ComisionId { get; set; }
     public Comision Comision { get; set; } = null!;
 
-    /// <summary>
-    /// Fecha de la medición o relevamiento.
-    /// </summary>
-    public DateTime FechaRegistro { get; set; } = DateTime.UtcNow;
+    /// <summary>Día calendario de la facultad al que corresponde el dato.</summary>
+    public DateOnly FechaDato { get; set; }
 
-    /// <summary>
-    /// Cantidad real de alumnos presentes en la fecha de registro.
-    /// </summary>
-    public int CantidadAlumnosPresentes { get; set; }
+    /// <summary>Cantidad de alumnos que siguen cursando a la fecha del dato.</summary>
+    public int CantidadCursantes { get; set; }
 
-    /// <summary>
-    /// Observaciones o notas del docente o relevador.
-    /// </summary>
+    /// <summary>Momento (UTC) en que se cargó el registro. Quién lo cargó queda en la auditoría.</summary>
+    public DateTime FechaCarga { get; set; } = DateTime.UtcNow;
+
     public string? Observaciones { get; set; }
 }

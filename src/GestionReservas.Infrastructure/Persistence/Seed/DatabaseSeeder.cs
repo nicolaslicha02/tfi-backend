@@ -449,8 +449,19 @@ public class DatabaseSeeder
             FechaFin = DateTime.SpecifyKind(new DateTime(2026, 11, 30, 23, 59, 59), DateTimeKind.Utc),
             Activo = true
         };
+        // Los tres períodos usan las fechas del ciclo, igual que la migración de datos existentes.
+        foreach (var tipo in Enum.GetValues<TipoPeriodo>())
+        {
+            ciclo2026.Periodos.Add(new PeriodoLectivo
+            {
+                Tipo = tipo,
+                FechaInicio = DateOnly.FromDateTime(ciclo2026.FechaInicio),
+                FechaFin = DateOnly.FromDateTime(ciclo2026.FechaFin)
+            });
+        }
         _context.CiclosLectivos.Add(ciclo2026);
         await _context.SaveChangesAsync();
+        var primerCuatrimestre = ciclo2026.Periodos.Single(p => p.Tipo == TipoPeriodo.PrimerCuatrimestre);
 
         // 2. Departamentos base
         var deptoSistemas = await _context.Departamentos.FirstOrDefaultAsync(d => d.Nombre.Contains("Sistemas"))
@@ -481,14 +492,16 @@ public class DatabaseSeeder
         {
             MateriaId = matSistemas.Id,
             CicloLectivoId = ciclo2026.Id,
-            Periodo = "1er Cuatrimestre"
+            PeriodoLectivoId = primerCuatrimestre.Id,
+            Periodo = PeriodoLectivo.NombreDe(primerCuatrimestre.Tipo)
         };
 
         var cursadaAlgebra = new Cursada
         {
             MateriaId = matAlgebra.Id,
             CicloLectivoId = ciclo2026.Id,
-            Periodo = "1er Cuatrimestre"
+            PeriodoLectivoId = primerCuatrimestre.Id,
+            Periodo = PeriodoLectivo.NombreDe(primerCuatrimestre.Tipo)
         };
 
         _context.Cursadas.AddRange(cursadaSistemas, cursadaAlgebra);
