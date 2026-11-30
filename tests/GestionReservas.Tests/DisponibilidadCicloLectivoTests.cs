@@ -51,7 +51,7 @@ public class DisponibilidadCicloLectivoTests : IClassFixture<CustomWebApplicatio
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var sufijo = Guid.NewGuid().ToString("N")[..8].ToUpper();
 
-        var ciclo = await db.CiclosLectivos.FirstOrDefaultAsync(c => c.Anio == AnioCicloTest);
+        var ciclo = await db.CiclosLectivos.Include(c => c.Periodos).FirstOrDefaultAsync(c => c.Anio == AnioCicloTest);
         if (ciclo == null)
         {
             ciclo = new CicloLectivo
@@ -60,7 +60,16 @@ public class DisponibilidadCicloLectivoTests : IClassFixture<CustomWebApplicatio
                 Nombre = "Ciclo Lectivo 2050 (test)",
                 FechaInicio = DateTime.SpecifyKind(new DateTime(2050, 3, 1), DateTimeKind.Utc),
                 FechaFin = DateTime.SpecifyKind(new DateTime(2050, 11, 30, 23, 59, 59), DateTimeKind.Utc),
-                Activo = true
+                Activo = true,
+                Periodos =
+                {
+                    new PeriodoLectivo
+                    {
+                        Tipo = TipoPeriodo.Anual,
+                        FechaInicio = new DateOnly(2050, 3, 1),
+                        FechaFin = new DateOnly(2050, 11, 30)
+                    }
+                }
             };
             db.CiclosLectivos.Add(ciclo);
             await db.SaveChangesAsync();
@@ -84,7 +93,8 @@ public class DisponibilidadCicloLectivoTests : IClassFixture<CustomWebApplicatio
         db.Materias.Add(materia);
         await db.SaveChangesAsync();
 
-        var cursada = new Cursada { MateriaId = materia.Id, CicloLectivoId = ciclo.Id, Periodo = "Anual" };
+        var periodo = ciclo.Periodos.Single(p => p.Tipo == TipoPeriodo.Anual);
+        var cursada = new Cursada { MateriaId = materia.Id, CicloLectivoId = ciclo.Id, PeriodoLectivoId = periodo.Id, Periodo = "Anual" };
         db.Cursadas.Add(cursada);
         await db.SaveChangesAsync();
 

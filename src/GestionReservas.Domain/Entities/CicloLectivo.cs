@@ -23,5 +23,6 @@ public class CicloLectivo
     public bool Activo { get; set; } = true;
 
     // Relaciones
+    public ICollection<PeriodoLectivo> Periodos { get; set; } = new List<PeriodoLectivo>();
     public ICollection<Cursada> Cursadas { get; set; } = new List<Cursada>();
 }

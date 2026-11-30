@@ -45,13 +45,28 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
                     b.Property<TimeSpan>("HoraInicio")
                         .HasColumnType("interval");
 
+                    b.Property<int?>("ReemplazaAsignacionId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly?>("VigenteDesde")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("VigenteHasta")
+                        .HasColumnType("date");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ComisionId");
 
+                    b.HasIndex("ReemplazaAsignacionId")
+                        .IsUnique();
+
                     b.HasIndex("EspacioId", "DiaSemana", "HoraInicio", "HoraFin");
 
-                    b.ToTable("AsignacionesEspacio", (string)null);
+                    b.ToTable("AsignacionesEspacio", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AsignacionEspacio_VigenciaOrdenada", "\"VigenteDesde\" IS NULL OR \"VigenteHasta\" IS NULL OR \"VigenteHasta\" >= \"VigenteDesde\"");
+                        });
                 });
 
             modelBuilder.Entity("GestionReservas.Domain.Entities.Auditoria", b =>
@@ -212,9 +227,10 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("Modalidad")
                         .IsRequired()
+                        .ValueGeneratedOnAdd()
                         .HasMaxLength(30)
-                        .HasDefaultValue("Presencial")
-                        .HasColumnType("character varying(30)");
+                        .HasColumnType("character varying(30)")
+                        .HasDefaultValue("Presencial");
 
                     b.Property<string>("Turno")
                         .IsRequired()
@@ -225,7 +241,10 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("CursadaId");
 
-                    b.ToTable("Comisiones", (string)null);
+                    b.ToTable("Comisiones", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Comision_InscriptosNoNegativos", "\"CantidadInscriptos\" >= 0");
+                        });
                 });
 
             modelBuilder.Entity("GestionReservas.Domain.Entities.Cursada", b =>
@@ -247,11 +266,17 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<int>("PeriodoLectivoId")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CicloLectivoId");
 
-                    b.HasIndex("MateriaId");
+                    b.HasIndex("MateriaId", "PeriodoLectivoId")
+                        .IsUnique();
+
+                    b.HasIndex("PeriodoLectivoId", "CicloLectivoId");
 
                     b.ToTable("Cursadas", (string)null);
                 });
@@ -406,14 +431,17 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
-                    b.Property<int>("CantidadAlumnosPresentes")
+                    b.Property<int>("CantidadCursantes")
                         .HasColumnType("integer");
 
                     b.Property<int>("ComisionId")
                         .HasColumnType("integer");
 
-                    b.Property<DateTime>("FechaRegistro")
+                    b.Property<DateTime>("FechaCarga")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("FechaDato")
+                        .HasColumnType("date");
 
                     b.Property<string>("Observaciones")
                         .HasMaxLength(300)
@@ -421,9 +449,12 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ComisionId");
+                    b.HasIndex("ComisionId", "FechaDato", "Id");
 
-                    b.ToTable("HistorialesMatricula", (string)null);
+                    b.ToTable("HistorialesMatricula", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_HistorialMatricula_CursantesNoNegativos", "\"CantidadCursantes\" >= 0");
+                        });
                 });
 
             modelBuilder.Entity("GestionReservas.Domain.Entities.Materia", b =>
@@ -486,6 +517,37 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
                     b.HasIndex("UsuarioId");
 
                     b.ToTable("Notificaciones", (string)null);
+                });
+
+            modelBuilder.Entity("GestionReservas.Domain.Entities.PeriodoLectivo", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("CicloLectivoId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("FechaFin")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("FechaInicio")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Tipo")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CicloLectivoId", "Tipo")
+                        .IsUnique();
+
+                    b.ToTable("PeriodosLectivos", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PeriodoLectivo_FechasOrdenadas", "\"FechaFin\" >= \"FechaInicio\"");
+                        });
                 });
 
             modelBuilder.Entity("GestionReservas.Domain.Entities.Permiso", b =>
@@ -772,6 +834,11 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("GestionReservas.Domain.Entities.AsignacionEspacio", null)
+                        .WithMany()
+                        .HasForeignKey("ReemplazaAsignacionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Comision");
 
                     b.Navigation("Espacio");
@@ -831,9 +898,18 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("GestionReservas.Domain.Entities.PeriodoLectivo", "PeriodoLectivo")
+                        .WithMany("Cursadas")
+                        .HasForeignKey("PeriodoLectivoId", "CicloLectivoId")
+                        .HasPrincipalKey("Id", "CicloLectivoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.Navigation("CicloLectivo");
 
                     b.Navigation("Materia");
+
+                    b.Navigation("PeriodoLectivo");
                 });
 
             modelBuilder.Entity("GestionReservas.Domain.Entities.Espacio", b =>
@@ -879,7 +955,7 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
                     b.HasOne("GestionReservas.Domain.Entities.Comision", "Comision")
                         .WithMany("HistorialMatriculas")
                         .HasForeignKey("ComisionId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Comision");
@@ -905,6 +981,17 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("GestionReservas.Domain.Entities.PeriodoLectivo", b =>
+                {
+                    b.HasOne("GestionReservas.Domain.Entities.CicloLectivo", "CicloLectivo")
+                        .WithMany("Periodos")
+                        .HasForeignKey("CicloLectivoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CicloLectivo");
                 });
 
             modelBuilder.Entity("GestionReservas.Domain.Entities.Reserva", b =>
@@ -1003,6 +1090,8 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("GestionReservas.Domain.Entities.CicloLectivo", b =>
                 {
                     b.Navigation("Cursadas");
+
+                    b.Navigation("Periodos");
                 });
 
             modelBuilder.Entity("GestionReservas.Domain.Entities.Comision", b =>
@@ -1045,6 +1134,11 @@ namespace GestionReservas.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("GestionReservas.Domain.Entities.Materia", b =>
+                {
+                    b.Navigation("Cursadas");
+                });
+
+            modelBuilder.Entity("GestionReservas.Domain.Entities.PeriodoLectivo", b =>
                 {
                     b.Navigation("Cursadas");
                 });

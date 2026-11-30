@@ -1,5 +1,6 @@
 using GestionReservas.Application.Common.Helpers;
 using GestionReservas.Application.Common.Interfaces;
+using GestionReservas.Application.Features.Academico;
 using GestionReservas.Domain.Entities;
 using GestionReservas.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -84,62 +85,20 @@ public class DisponibilidadService : IDisponibilidadService
         DateTime hastaUtc,
         CancellationToken cancellationToken = default)
     {
-        var tramos = ConstruirTramosLocales(desdeUtc, hastaUtc);
-        if (tramos.Count == 0)
-        {
-            return null;
-        }
-
-        var baseQuery = _context.AsignacionesEspacio
+        // La ocupación rige en las fechas del período, esté el ciclo activo o en preparación.
+        var candidatas = await _context.AsignacionesEspacio
             .AsNoTracking()
-            .Include(a => a.Comision)
-                .ThenInclude(c => c.Cursada)
-                    .ThenInclude(cu => cu.Materia)
-            .Include(a => a.Comision)
-                .ThenInclude(c => c.Cursada)
-                    .ThenInclude(cu => cu.CicloLectivo);
+            .ConDetalleAcademico()
+            .VigentesEntre(FechasFacultad.DiaLocal(desdeUtc), FechasFacultad.DiaLocal(hastaUtc))
+            .Where(a => a.EspacioId == espacioId)
+            .ToListAsync(cancellationToken);
 
-        if (tramos.Count == 1)
-        {
-            var t = tramos[0];
-            return await baseQuery
-                .Where(a => a.EspacioId == espacioId &&
-                            a.Comision.Cursada.CicloLectivo.Activo &&
-                            a.Comision.Cursada.CicloLectivo.FechaInicio <= t.MaxFechaCicloUtc &&
-                            a.Comision.Cursada.CicloLectivo.FechaFin >= t.MinFechaCicloUtc &&
-                            a.DiaSemana == t.DiaSemana &&
-                            a.HoraInicio < t.HoraFin &&
-                            a.HoraFin > t.HoraInicio)
-                .FirstOrDefaultAsync(cancellationToken);
-        }
-
-        IQueryable<int>? idsSuperpuestosQuery = null;
-        foreach (var t in tramos)
-        {
-            var minFechaCicloUtc = t.MinFechaCicloUtc;
-            var maxFechaCicloUtc = t.MaxFechaCicloUtc;
-            var diaSemana = t.DiaSemana;
-            var horaInicio = t.HoraInicio;
-            var horaFin = t.HoraFin;
-
-            var tramoIds = _context.AsignacionesEspacio
-                .Where(a => a.EspacioId == espacioId &&
-                            a.Comision.Cursada.CicloLectivo.Activo &&
-                            a.Comision.Cursada.CicloLectivo.FechaInicio <= maxFechaCicloUtc &&
-                            a.Comision.Cursada.CicloLectivo.FechaFin >= minFechaCicloUtc &&
-                            a.DiaSemana == diaSemana &&
-                            a.HoraInicio < horaFin &&
-                            a.HoraFin > horaInicio)
-                .Select(a => a.Id);
-
-            idsSuperpuestosQuery = idsSuperpuestosQuery == null
-                ? tramoIds
-                : idsSuperpuestosQuery.Union(tramoIds);
-        }
-
-        return await baseQuery
-            .Where(a => idsSuperpuestosQuery!.Contains(a.Id))
-            .FirstOrDefaultAsync(cancellationToken);
+        // Si hay varias, se informa primero una publicada.
+        return candidatas
+            .Where(a => OcupacionAcademica.ClaseDe(a).SeSuperpone(desdeUtc, hastaUtc))
+            .OrderByDescending(a => a.Comision.Cursada.CicloLectivo.Activo)
+            .ThenBy(a => a.Id)
+            .FirstOrDefault();
     }
 
     public IQueryable<int> ObtenerEspaciosNoDisponiblesQuery(
@@ -173,17 +132,13 @@ public class DisponibilidadService : IDisponibilidadService
         var tramos = ConstruirTramosLocales(desdeUtc, hastaUtc);
         foreach (var t in tramos)
         {
-            var minFechaCicloUtc = t.MinFechaCicloUtc;
-            var maxFechaCicloUtc = t.MaxFechaCicloUtc;
             var diaSemana = t.DiaSemana;
             var horaInicio = t.HoraInicio;
             var horaFin = t.HoraFin;
 
             var asignacionesTramoQuery = _context.AsignacionesEspacio
-                .Where(a => a.Comision.Cursada.CicloLectivo.Activo &&
-                            a.Comision.Cursada.CicloLectivo.FechaInicio <= maxFechaCicloUtc &&
-                            a.Comision.Cursada.CicloLectivo.FechaFin >= minFechaCicloUtc &&
-                            a.DiaSemana == diaSemana &&
+                .VigentesEntre(t.PrimeraFecha, t.UltimaFecha)
+                .Where(a => a.DiaSemana == diaSemana &&
                             a.HoraInicio < horaFin &&
                             a.HoraFin > horaInicio)
                 .Select(a => a.EspacioId);
@@ -194,14 +149,14 @@ public class DisponibilidadService : IDisponibilidadService
         return resultadoQuery;
     }
 
-    private static List<(DateTime MinFechaCicloUtc, DateTime MaxFechaCicloUtc, DayOfWeek DiaSemana, TimeSpan HoraInicio, TimeSpan HoraFin)> ConstruirTramosLocales(
+    private static List<(DateOnly PrimeraFecha, DateOnly UltimaFecha, DayOfWeek DiaSemana, TimeSpan HoraInicio, TimeSpan HoraFin)> ConstruirTramosLocales(
         DateTime desdeUtc,
         DateTime hastaUtc)
     {
         var localDesde = DateTimeZoneHelper.ToFacultadLocal(desdeUtc);
         var localHasta = DateTimeZoneHelper.ToFacultadLocal(hastaUtc);
 
-        var tramos = new List<(DateTime MinFechaCicloUtc, DateTime MaxFechaCicloUtc, DayOfWeek DiaSemana, TimeSpan HoraInicio, TimeSpan HoraFin)>();
+        var tramos = new List<(DateOnly PrimeraFecha, DateOnly UltimaFecha, DayOfWeek DiaSemana, TimeSpan HoraInicio, TimeSpan HoraFin)>();
         // Índice en 'tramos' del tramo consolidado de días completos para cada día de la semana
         var indiceDiaCompleto = new Dictionary<DayOfWeek, int>();
 
@@ -215,14 +170,14 @@ public class DisponibilidadService : IDisponibilidadService
                 continue;
             }
 
-            var fechaCicloUtc = DateTime.SpecifyKind(date, DateTimeKind.Utc);
+            var fecha = DateOnly.FromDateTime(date);
             var esDiaCompleto = reqInicio == TimeSpan.Zero && reqFin == TimeSpan.FromDays(1);
 
             if (esDiaCompleto && indiceDiaCompleto.TryGetValue(date.DayOfWeek, out var indice))
             {
                 // Mismo día de la semana ya consolidado: conservar la fecha mínima y extender la máxima
                 var existente = tramos[indice];
-                tramos[indice] = (existente.MinFechaCicloUtc, fechaCicloUtc, existente.DiaSemana, existente.HoraInicio, existente.HoraFin);
+                tramos[indice] = (existente.PrimeraFecha, fecha, existente.DiaSemana, existente.HoraInicio, existente.HoraFin);
                 continue;
             }
 
@@ -231,7 +186,7 @@ public class DisponibilidadService : IDisponibilidadService
                 indiceDiaCompleto[date.DayOfWeek] = tramos.Count;
             }
 
-            tramos.Add((fechaCicloUtc, fechaCicloUtc, date.DayOfWeek, reqInicio, reqFin));
+            tramos.Add((fecha, fecha, date.DayOfWeek, reqInicio, reqFin));
         }
 
         return tramos;

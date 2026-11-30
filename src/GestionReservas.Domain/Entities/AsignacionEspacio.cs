@@ -27,4 +27,22 @@ public class AsignacionEspacio
     /// Hora de fin del bloque horario fijo.
     /// </summary>
     public TimeSpan HoraFin { get; set; }
+
+    /// <summary>Primer día en que rige. Si es null, rige desde el inicio del período.</summary>
+    public DateOnly? VigenteDesde { get; set; }
+
+    /// <summary>Último día en que rige. Si es null, rige hasta el fin del período.</summary>
+    public DateOnly? VigenteHasta { get; set; }
+
+    /// <summary>Asignación que esta reemplazó mediante una reubicación.</summary>
+    public int? ReemplazaAsignacionId { get; set; }
+
+    /// <summary>Fechas en que realmente rige: la vigencia propia recortada por las fechas del período.</summary>
+    public static (DateOnly Desde, DateOnly Hasta) VigenciaEfectiva(
+        DateOnly inicioDelPeriodo, DateOnly finDelPeriodo, DateOnly? vigenteDesde, DateOnly? vigenteHasta) =>
+        (vigenteDesde > inicioDelPeriodo ? vigenteDesde.Value : inicioDelPeriodo,
+         vigenteHasta < finDelPeriodo ? vigenteHasta.Value : finDelPeriodo);
+
+    public (DateOnly Desde, DateOnly Hasta) VigenciaEfectiva(PeriodoLectivo periodo) =>
+        VigenciaEfectiva(periodo.FechaInicio, periodo.FechaFin, VigenteDesde, VigenteHasta);
 }

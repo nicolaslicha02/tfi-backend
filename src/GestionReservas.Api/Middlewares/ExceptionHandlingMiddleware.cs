@@ -2,6 +2,8 @@ using System.Net;
 using System.Text.Json;
 using GestionReservas.Application.Common.Exceptions;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace GestionReservas.Api.Middlewares;
 
@@ -47,7 +49,7 @@ public class ExceptionHandlingMiddleware
                 context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
                 problemDetails.Status = (int)HttpStatusCode.BadRequest;
                 problemDetails.Title = "Error de validación";
-                problemDetails.Detail = valEx.Message;
+                problemDetails.Detail = valEx.Detalle;
                 problemDetails.Type += "400";
                 problemDetails.Extensions["errors"] = valEx.Errors;
                 _logger.LogWarning(valEx, "Error de validación en {Path}", context.Request.Path);
@@ -91,6 +93,16 @@ public class ExceptionHandlingMiddleware
                     problemDetails.Extensions["reservasAfectadas"] = conflictEx.DetalleExtra;
                 }
                 _logger.LogWarning(conflictEx, "Conflicto en {Path}", context.Request.Path);
+                break;
+
+            // Red de seguridad: si dos pedidos simultáneos pasan la validación previa, decide el índice único.
+            case DbUpdateException { InnerException: PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } }:
+                context.Response.StatusCode = (int)HttpStatusCode.Conflict;
+                problemDetails.Status = (int)HttpStatusCode.Conflict;
+                problemDetails.Title = "Conflicto con el estado actual del recurso";
+                problemDetails.Detail = "Ya existe un registro con esos datos. Actualizá la información y volvé a intentar.";
+                problemDetails.Type += "409";
+                _logger.LogWarning(exception, "Dato duplicado en {Path}", context.Request.Path);
                 break;
 
             default:
